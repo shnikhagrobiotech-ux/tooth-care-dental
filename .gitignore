@@ -1,0 +1,8 @@
+# Large local tunnel binaries & archives
+*.exe
+*.zip
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
