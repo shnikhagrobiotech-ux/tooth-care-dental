@@ -3261,9 +3261,14 @@ window.renderUpiQr = function(balanceAmount) {
   const box = document.getElementById('pmsUpiQrBox');
   const img = document.getElementById('pmsUpiQrImg');
   const text = document.getElementById('pmsUpiQrText');
+  // Paper QR (inside the invoice paper, so it appears in the Receipt PDF).
+  const paperBlock = document.getElementById('billQrBlock');
+  const paperImg = document.getElementById('billQrImg');
+  const paperText = document.getElementById('billQrText');
   if (!box || !img || !text) return;
   if (!CLINIC_UPI_ID) {
     box.style.display = 'none';
+    if (paperBlock) paperBlock.style.display = 'none';
     return;
   }
   const amount = Math.max(0, Math.round(Number(balanceAmount) || 0));
@@ -3275,11 +3280,15 @@ window.renderUpiQr = function(balanceAmount) {
   if (qrUrl !== lastUpiQrUrl) {
     lastUpiQrUrl = qrUrl;
     img.src = qrUrl;
+    if (paperImg) paperImg.src = qrUrl;
   }
-  text.textContent = amount > 0
+  const label = amount > 0
     ? `Pay ₹${amount.toLocaleString('en-IN')} via UPI — ${CLINIC_UPI_ID}`
     : `UPI ID: ${CLINIC_UPI_ID}`;
+  text.textContent = label;
+  if (paperText) paperText.textContent = label;
   box.style.display = 'block';
+  if (paperBlock) paperBlock.style.display = 'flex';
 };
 
 window.syncRxPatientDetails = function() {
