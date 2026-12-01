@@ -1172,8 +1172,8 @@
     </div>
   </div>
 
-  <!-- Change Staff Password Modal (z-index above the dashboard modal so it opens on top of it) -->
-  <div class="modal-backdrop" id="staffPasswordModal" style="z-index: 2100;">
+  <!-- Change Staff Password Modal (z-index 11000: above the dashboard modal, whose effective z-index is 10000 from the later .modal-backdrop rule in styles.css — 2100 was below it, so the dashboard backdrop covered this modal) -->
+  <div class="modal-backdrop" id="staffPasswordModal" style="z-index: 11000;">
     <div class="modal-card modal-card-auth">
       <button class="modal-close" id="closeStaffPasswordModalBtn" onclick="closeStaffPasswordModal()">&times;</button>
 

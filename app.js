@@ -2695,7 +2695,10 @@ function buildOffscreenPdfSandbox(target) {
   overlay.innerHTML = '<div style="background:#43211e;border:1.5px solid #c88d58;padding:14px 24px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.4);"><i class="fa-solid fa-file-pdf" style="color:#e5ab75;margin-right:8px;"></i> Preparing A4 PDF...</div>';
 
   const sandbox = document.createElement('div');
-  sandbox.style.position = 'fixed';
+  // absolute (not fixed) at the document origin: html2canvas mis-positions
+  // clones that live inside a fixed container, shifting the capture right by
+  // the paper's on-screen offset (~560px) and cutting content off at the edge.
+  sandbox.style.position = 'absolute';
   sandbox.style.left = '0';
   sandbox.style.top = '0';
   sandbox.style.width = '780px';
