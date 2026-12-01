@@ -2763,7 +2763,14 @@ function getPdfOptions(filename, captureWidth = 780) {
     margin: [8, 8, 10, 8],
     filename: filename,
     image: { type: 'jpeg', quality: 0.98 },
-    html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0, x: 0, y: 0, width: captureWidth },
+    // v6: do NOT hardcode x: 0, y: 0. html2canvas then crops from the
+    // paper's own bounding rect instead of assuming it sits at the
+    // document origin. The hardcoded x: 0, y: 0 was the likely culprit:
+    // whenever the paper's real document x was ~560px (its centred spot
+    // inside the fixed modal), the crop started at 0 and the paper was
+    // drawn shifted right by 560px with its right edge cut off — the
+    // exact defect seen in v2, v3, v4 and v5 alike.
+    html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0, width: captureWidth },
     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
     pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
   };
