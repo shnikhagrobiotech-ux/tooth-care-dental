@@ -399,20 +399,84 @@ function initMobileLinkModal() {
 
 /* ==========================================================================
    12. TOOTH CARE DENTAL CLINIC MANAGEMENT SOFTWARE (PMS) ENGINE
-   Master Secret Password | 32-Teeth Odontogram | Rx | Billing
+   Firebase Auth + Firestore | 32-Teeth Odontogram | Rx | Billing
    ========================================================================== */
-const MASTER_CLINIC_PASSWORD = 'Adiya_9755';
 
-// Staff password: the master password above is the default. When staff change
-// the password (Change Password in the PMS header), the new one is stored in
-// this browser's localStorage and used instead. Until the Firebase database
-// is live, a changed password applies only on this browser/device.
-function getStaffPassword() {
-  return localStorage.getItem('tc_staff_password') || MASTER_CLINIC_PASSWORD;
+// Firebase project "Tooth Care Dental" (tooth-care-dental, asia-south1).
+// This is a public client config (apiKey etc. are meant to ship in the site);
+// access is enforced by the authenticated-only Firestore rules, not by it.
+// No password of any kind lives in this file — staff sign in via Firebase
+// Auth and change their password with updatePassword (see below).
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyA9VTJ-utJhb5qang-kRtTjTzJ5Wp3GSDk',
+  authDomain: 'tooth-care-dental.firebaseapp.com',
+  projectId: 'tooth-care-dental',
+  storageBucket: 'tooth-care-dental.firebasestorage.app',
+  messagingSenderId: '913300597612',
+  appId: '1:913300597612:web:34342a3476fc5331226149'
+};
+
+// Staff login email for Firebase Auth. It is NEVER shown in the UI — the
+// login form asks for the password only; the email is filled in here.
+const STAFF_EMAIL = 'toothcaredental06@gmail.com';
+
+let firebaseApp = null;
+let firebaseAuth = null;
+let firebaseDb = null;
+
+function initFirebase() {
+  if (firebaseApp) return true;
+  if (typeof firebase === 'undefined') {
+    console.error('[ToothCare] Firebase SDK failed to load (offline?). Staff login and cloud sync are unavailable.');
+    setSyncStatus(false);
+    return false;
+  }
+  try {
+    firebaseApp = firebase.initializeApp(FIREBASE_CONFIG);
+    firebaseAuth = firebase.auth();
+    firebaseDb = firebase.firestore();
+    // Session persistence: survives page reloads, ends when the browser is
+    // closed — the same behaviour the old session flag had. The X / Lock
+    // buttons sign out explicitly, which is what locks the portal.
+    firebaseAuth.setPersistence(firebase.auth.Auth.Persistence.SESSION).catch((e) => {
+      console.warn('[ToothCare] Could not set session persistence:', e);
+    });
+    return true;
+  } catch (e) {
+    console.error('[ToothCare] Firebase init failed:', e);
+    setSyncStatus(false);
+    return false;
+  }
 }
 
-function setStaffPassword(newPassword) {
-  localStorage.setItem('tc_staff_password', newPassword);
+// "Live Sync: ONLINE/OFFLINE" indicator in the PMS header.
+function setSyncStatus(online) {
+  const el = document.getElementById('pmsSyncStatus');
+  if (el) {
+    el.textContent = online ? 'ONLINE' : 'OFFLINE';
+    el.style.color = online ? '' : '#e5484d';
+  }
+}
+
+// Waits until Firebase Auth has restored the session (if any) after a page
+// load, so "already signed in" is detected instead of asking for the password
+// again. Never blocks the login form for more than 3 seconds.
+let authReadyPromise = null;
+function waitForAuthReady() {
+  if (!initFirebase() || !firebaseAuth) return Promise.resolve(false);
+  if (!authReadyPromise) {
+    authReadyPromise = new Promise((resolve) => {
+      const unsub = firebaseAuth.onAuthStateChanged(() => { unsub(); resolve(true); });
+      setTimeout(() => resolve(true), 3000);
+    });
+  }
+  return authReadyPromise;
+}
+
+// Firestore rejects undefined values; a JSON round-trip drops them and
+// normalises the record to plain JSON (the shape the UI already uses).
+function sanitizeForFirestore(value) {
+  return JSON.parse(JSON.stringify(value));
 }
 
 // Clinic UPI ID for the payment QR on the Billing tab. Empty = QR hidden.
@@ -427,6 +491,8 @@ let activeRxMedicines = [
 ];
 
 function initStaffPortal() {
+  initFirebase();
+
   const loginModal = document.getElementById('staffLoginModal');
   const dashModal = document.getElementById('staffDashboardModal');
   const openBtn = document.getElementById('openStaffLoginBtn');
@@ -434,9 +500,14 @@ function initStaffPortal() {
   const closeLoginBtn = document.getElementById('closeStaffLoginModalBtn');
   const closeDashBtn = document.getElementById('closeStaffDashboardModalBtn');
 
-  window.openStaffPortalModal = function() {
-    const isAuth = sessionStorage.getItem('tc_staff_authenticated') === 'true';
-    if (isAuth) {
+  window.openStaffPortalModal = async function() {
+    await waitForAuthReady();
+    const signedIn = !!(firebaseAuth && firebaseAuth.currentUser);
+    if (signedIn) {
+      // Staff is already signed in (session restored) — load the latest
+      // data from Firestore, then open the dashboard without a password.
+      await loadQueueFromFirestore();
+      await loadTeethChartsFromFirestore();
       if (dashModal) {
         dashModal.classList.add('open');
         renderPmsAppointments();
@@ -484,9 +555,6 @@ function initStaffPortal() {
     }
   });
 
-  // Setup default data
-  initDefaultAppointmentsQueue();
-
   // Set today's date on quick walk-in date picker
   const walkDate = document.getElementById('pmsWalkDate');
   if (walkDate) {
@@ -495,30 +563,15 @@ function initStaffPortal() {
 }
 
 /* ==========================================================================
-   AUTHENTICATION: Master Password
+   AUTHENTICATION: Firebase Auth (password-only UI, email hidden)
    ========================================================================== */
-window.handleStaffPassLogin = function(event) {
+window.handleStaffPassLogin = async function(event) {
   event.preventDefault();
   const passInput = document.getElementById('staffPassInput');
   const errorBox = document.getElementById('staffPassError');
   const val = passInput ? passInput.value.trim() : '';
 
-  if (val === getStaffPassword()) {
-    // Authentication Successful!
-    sessionStorage.setItem('tc_staff_authenticated', 'true');
-    if (errorBox) errorBox.style.display = 'none';
-
-    // Close Login Modal & Launch PMS
-    document.getElementById('staffLoginModal')?.classList.remove('open');
-    const dashModal = document.getElementById('staffDashboardModal');
-    if (dashModal) {
-      dashModal.classList.add('open');
-      renderPmsAppointments();
-      init32TeethOdontogram();
-      syncPatientSelectors();
-    }
-    passInput.value = '';
-  } else {
+  const showDenied = () => {
     // Authentication Denied
     if (errorBox) {
       errorBox.textContent = '⛔ Access Denied! Incorrect clinic password. Please try again.';
@@ -532,7 +585,48 @@ window.handleStaffPassLogin = function(event) {
         passInput.classList.remove('shake-anim');
       }, 1500);
     }
+  };
+
+  if (!val) {
+    showDenied();
+    return;
   }
+
+  if (!initFirebase() || !firebaseAuth) {
+    if (errorBox) {
+      errorBox.textContent = '⚠️ Database se connect nahi ho pa raha. Internet check karke dobara try karein.';
+      errorBox.style.display = 'block';
+    }
+    return;
+  }
+
+  try {
+    // The staff email is filled in from code — the form asks for the
+    // password only, exactly as before.
+    await firebaseAuth.signInWithEmailAndPassword(STAFF_EMAIL, val);
+  } catch (e) {
+    console.warn('[ToothCare] Staff sign-in failed:', e && e.code);
+    showDenied();
+    return;
+  }
+
+  // Authentication Successful!
+  if (errorBox) errorBox.style.display = 'none';
+
+  // Load the clinic data from Firestore, then launch the PMS.
+  await loadQueueFromFirestore();
+  await loadTeethChartsFromFirestore();
+
+  // Close Login Modal & Launch PMS
+  document.getElementById('staffLoginModal')?.classList.remove('open');
+  const dashModal = document.getElementById('staffDashboardModal');
+  if (dashModal) {
+    dashModal.classList.add('open');
+    renderPmsAppointments();
+    init32TeethOdontogram();
+    syncPatientSelectors();
+  }
+  if (passInput) passInput.value = '';
 };
 
 window.toggleStaffPasswordVisibility = function() {
@@ -552,7 +646,17 @@ window.toggleStaffPasswordVisibility = function() {
 };
 
 window.handleStaffLogout = function() {
-  sessionStorage.removeItem('tc_staff_authenticated');
+  // Sign out of Firebase Auth (ends the session) and drop the in-memory
+  // patient data, so reopening the portal asks for the password again.
+  if (firebaseAuth) {
+    firebaseAuth.signOut().catch((e) => console.warn('[ToothCare] Sign-out failed:', e));
+  }
+  appointmentsCache = [];
+  teethChartsCache = {};
+  queueLoaded = false;
+  queueLoadPromise = null;
+  teethChartsLoaded = false;
+  lastPersistedQueueJson = '[]';
   document.getElementById('staffDashboardModal')?.classList.remove('open');
 };
 
@@ -575,7 +679,7 @@ window.closeStaffPasswordModal = function() {
   document.getElementById('staffPasswordModal')?.classList.remove('open');
 };
 
-window.handleStaffPasswordChange = function(event) {
+window.handleStaffPasswordChange = async function(event) {
   event.preventDefault();
   const current = document.getElementById('staffCurrentPassInput')?.value.trim() || '';
   const next = document.getElementById('staffNewPassInput')?.value.trim() || '';
@@ -587,10 +691,7 @@ window.handleStaffPasswordChange = function(event) {
     if (err) { err.textContent = msg; err.style.display = 'block'; }
   };
 
-  if (current !== getStaffPassword()) {
-    showErr('⛔ Current password galat hai. Dobara check karke likhein.');
-    return;
-  }
+  // Validate the new password first (no network needed).
   if (next.length < 6) {
     showErr('⛔ New password kam se kam 6 characters ka hona chahiye.');
     return;
@@ -604,7 +705,39 @@ window.handleStaffPasswordChange = function(event) {
     return;
   }
 
-  setStaffPassword(next);
+  if (!initFirebase() || !firebaseAuth || !firebaseAuth.currentUser) {
+    showErr('⚠️ Database se connect nahi ho pa raha. Dobara login karke try karein.');
+    return;
+  }
+
+  try {
+    await firebaseAuth.currentUser.updatePassword(next);
+  } catch (e) {
+    if (e && e.code === 'auth/requires-recent-login') {
+      // Firebase needs a fresh sign-in before a password change. Re-sign in
+      // with the current password (this also verifies it), then retry.
+      try {
+        await firebaseAuth.signInWithEmailAndPassword(STAFF_EMAIL, current);
+        await firebaseAuth.currentUser.updatePassword(next);
+      } catch (e2) {
+        if (e2 && (e2.code === 'auth/wrong-password' || e2.code === 'auth/invalid-credential' || e2.code === 'auth/invalid-login-credentials')) {
+          showErr('⛔ Current password galat hai. Dobara check karke likhein.');
+        } else {
+          console.warn('[ToothCare] Password change failed:', e2 && e2.code);
+          showErr('⚠️ Password change nahi ho paya. Internet check karke dobara try karein.');
+        }
+        return;
+      }
+    } else if (e && e.code === 'auth/weak-password') {
+      showErr('⛔ New password bahut kamzor hai. Kam se kam 6 characters ka strong password rakhein.');
+      return;
+    } else {
+      console.warn('[ToothCare] Password change failed:', e && e.code);
+      showErr('⚠️ Password change nahi ho paya. Internet check karke dobara try karein.');
+      return;
+    }
+  }
+
   if (err) err.style.display = 'none';
   if (ok) {
     ok.textContent = '✓ Password change ho gaya. Agli baar login ke liye naya password use hoga.';
@@ -665,24 +798,110 @@ window.switchPmsTab = function(targetTabId) {
 /* ==========================================================================
    MODULE 1: APPOINTMENTS & WEBSITE ONLINE BOOKINGS (EXPANDED CLINICAL QUEUE)
    ========================================================================== */
-function initDefaultAppointmentsQueue() {
-  // No demo data: the clinic starts with an empty queue. The 5 demo patients
-  // were removed before handover (1 Dec 2026) — real records only from now on.
-  if (!localStorage.getItem('tc_appointments_queue')) {
-    localStorage.setItem('tc_appointments_queue', JSON.stringify([]));
-  }
-}
+// --- Appointments queue: in-memory cache + Firestore ----------------------
+// The queue lives in Firestore (collection 'appointments', one document per
+// patient record, doc id = record id e.g. TC-WALK-123). The UI reads the
+// in-memory cache synchronously, so every existing caller keeps working
+// unchanged; saves write through to Firestore in the background.
+// Fresh Firestore starts EMPTY — the old demo/TEST records lived only in
+// the browsers they were created in and are deliberately NOT migrated (that
+// is the cleanup).
+let appointmentsCache = [];
+let queueLoaded = false;
+let queueLoadPromise = null;
+let lastPersistedQueueJson = '[]';
+let queuePersistChain = Promise.resolve();
 
 function getAppointmentsQueue() {
-  try {
-    return JSON.parse(localStorage.getItem('tc_appointments_queue')) || [];
-  } catch (e) {
-    return [];
-  }
+  return appointmentsCache;
 }
 
 function saveAppointmentsQueue(queue) {
-  localStorage.setItem('tc_appointments_queue', JSON.stringify(queue));
+  appointmentsCache = Array.isArray(queue) ? queue : [];
+  // Stamp new records so Firestore can order newest-first on load. The
+  // queue is newest-first in memory, so index 0 gets the largest stamp.
+  const now = Date.now();
+  appointmentsCache.forEach((rec, i) => {
+    if (rec && typeof rec.createdAt !== 'number') rec.createdAt = now + (appointmentsCache.length - i);
+  });
+  persistQueueToFirestore();
+  return appointmentsCache;
+}
+
+// Writes only what changed since the last successful persist (new/changed
+// records upserted, removed records deleted). Writes are serialised through
+// a promise chain so rapid saves cannot race each other.
+function persistQueueToFirestore() {
+  if (!firebaseDb || !firebaseAuth || !firebaseAuth.currentUser) {
+    // Public visitors (website booking form) are not signed in, so Firestore
+    // (authenticated-only rules) cannot accept the write. The booking still
+    // reaches the clinic via WhatsApp, and the record stays in this
+    // browser's in-memory queue for the session.
+    return queuePersistChain;
+  }
+  queuePersistChain = queuePersistChain.then(async () => {
+    try {
+      const next = sanitizeForFirestore(appointmentsCache);
+      const prev = JSON.parse(lastPersistedQueueJson);
+      const prevById = new Map(prev.map(r => [r.id, r]));
+      const nextById = new Map(next.map(r => [r.id, r]));
+      const writes = [];
+      next.forEach(rec => {
+        if (!rec || !rec.id) return;
+        if (JSON.stringify(rec) !== JSON.stringify(prevById.get(rec.id))) {
+          writes.push(firebaseDb.collection('appointments').doc(String(rec.id)).set(rec));
+        }
+      });
+      prev.forEach(rec => {
+        if (rec && rec.id && !nextById.has(rec.id)) {
+          writes.push(firebaseDb.collection('appointments').doc(String(rec.id)).delete());
+        }
+      });
+      await Promise.all(writes);
+      lastPersistedQueueJson = JSON.stringify(next);
+      setSyncStatus(true);
+    } catch (e) {
+      console.error('[ToothCare] Queue sync to Firestore failed:', e);
+      setSyncStatus(false);
+    }
+  });
+  return queuePersistChain;
+}
+
+// Loads the whole queue from Firestore into the in-memory cache (once per
+// page load, at staff login). Any records already in the cache that Firestore
+// does not have yet (e.g. a website booking made in this browser before the
+// staff signed in) are kept and persisted on top.
+async function loadQueueFromFirestore() {
+  if (queueLoaded) return appointmentsCache;
+  if (queueLoadPromise) return queueLoadPromise;
+  queueLoadPromise = (async () => {
+    if (!initFirebase() || !firebaseDb || !firebaseAuth || !firebaseAuth.currentUser) {
+      queueLoaded = true;
+      return appointmentsCache;
+    }
+    try {
+      const snap = await firebaseDb.collection('appointments').orderBy('createdAt', 'desc').get();
+      const loaded = [];
+      snap.forEach(doc => {
+        const d = doc.data();
+        if (d && d.id) loaded.push(d);
+      });
+      const loadedIds = new Set(loaded.map(r => r.id));
+      const pending = appointmentsCache.filter(r => r && r.id && !loadedIds.has(r.id));
+      appointmentsCache = [...pending, ...loaded];
+      lastPersistedQueueJson = JSON.stringify(loaded);
+      queueLoaded = true;
+      setSyncStatus(true);
+      if (pending.length) persistQueueToFirestore();
+    } catch (e) {
+      console.error('[ToothCare] Could not load queue from Firestore:', e);
+      setSyncStatus(false);
+      queueLoaded = true;
+    }
+    return appointmentsCache;
+  })();
+  return queueLoadPromise;
 }
 
 // Online booking sync from website consultation form
@@ -2479,14 +2698,11 @@ function buildOffscreenPdfSandbox(target) {
   sandbox.style.position = 'fixed';
   sandbox.style.left = '0';
   sandbox.style.top = '0';
-  // Fixed A4 width (210mm at 96dpi) so the captured paper is exactly one page
-  // wide — no scrollWidth guessing, no overflow shifting the layout.
-  sandbox.style.width = '794px';
+  sandbox.style.width = '780px';
   sandbox.style.background = '#ffffff';
   sandbox.style.padding = '0';
   sandbox.style.margin = '0';
   sandbox.style.zIndex = '200000';
-  sandbox.style.overflow = 'hidden';
 
   const clone = target.cloneNode(true);
   clone.querySelectorAll('.no-print').forEach(el => { el.style.display = 'none'; });
@@ -2503,6 +2719,8 @@ function buildOffscreenPdfSandbox(target) {
   document.body.appendChild(sandbox);
   document.body.appendChild(overlay);
 
+  const captureWidth = Math.max(780, clone.scrollWidth || 780);
+
   return {
     sandbox: {
       remove: () => {
@@ -2510,74 +2728,42 @@ function buildOffscreenPdfSandbox(target) {
         overlay.remove();
       }
     },
-    clone
+    clone,
+    captureWidth
   };
 }
 
-// A4 page geometry (mm). The PDF is built from a screenshot of the paper, so the
-// image is placed with explicit dimensions instead of relying on html2pdf's
-// implicit fitting — that implicit fitting clipped content whenever the page
-// was scrolled when the PDF was made.
-const PDF_A4_WIDTH_MM = 210;
-const PDF_A4_HEIGHT_MM = 297;
-const PDF_MARGIN_MM = 8;
-const PDF_CAPTURE_WIDTH_PX = 794; // 210mm at 96dpi
+function getPdfOptions(filename, captureWidth = 780) {
+  return {
+    margin: [8, 8, 10, 8],
+    filename: filename,
+    image: { type: 'jpeg', quality: 0.98 },
+    html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0, x: 0, y: 0, width: captureWidth },
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+    pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+  };
+}
 
-// Renders the printable paper into a jsPDF document (one A4 page, or more if
-// the paper is taller than a page). Returns null when the PDF libraries have
-// not loaded yet.
-async function renderElementToPdf(elementId) {
-  const target = document.getElementById(elementId);
-  if (!target) return null;
-  if (typeof window.html2canvas !== 'function' || !window.jspdf || typeof window.jspdf.jsPDF !== 'function') return null;
-
-  // html2canvas renders fixed-position elements at their document position, so
-  // a scrolled page shifted the capture (content pushed right and cut off at
-  // the page edge). Reset the scroll first, restore it afterwards.
-  const prevScrollX = window.scrollX;
-  const prevScrollY = window.scrollY;
-  window.scrollTo(0, 0);
-
-  const { sandbox, clone } = buildOffscreenPdfSandbox(target);
-  try {
-    const canvas = await window.html2canvas(clone, {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: '#ffffff',
-      scrollX: 0,
-      scrollY: 0,
-      width: PDF_CAPTURE_WIDTH_PX,
-      windowWidth: PDF_CAPTURE_WIDTH_PX
-    });
-
-    const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-    const imgWidth = PDF_A4_WIDTH_MM - PDF_MARGIN_MM * 2;
-    const imgHeight = (canvas.height * imgWidth) / canvas.width;
-    const imgData = canvas.toDataURL('image/jpeg', 0.98);
-    const pageContentHeight = PDF_A4_HEIGHT_MM - PDF_MARGIN_MM * 2;
-
-    let heightLeft = imgHeight;
-    let position = PDF_MARGIN_MM;
-    pdf.addImage(imgData, 'JPEG', PDF_MARGIN_MM, position, imgWidth, imgHeight);
-    heightLeft -= pageContentHeight;
-    while (heightLeft > 0) {
-      position = heightLeft - imgHeight + PDF_MARGIN_MM;
-      pdf.addPage();
-      pdf.addImage(imgData, 'JPEG', PDF_MARGIN_MM, position, imgWidth, imgHeight);
-      heightLeft -= pageContentHeight;
-    }
-    return pdf;
-  } finally {
-    sandbox.remove();
-    window.scrollTo(prevScrollX, prevScrollY);
-  }
+// Races a PDF promise against a timeout so a hung PDF library can never leave
+// the capture overlay stuck in the DOM (a stuck overlay blocks every click in
+// the PMS until reload). A late rejection of the original promise is swallowed.
+function withPdfTimeout(promise, ms) {
+  let timeoutId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error('PDF_TIMEOUT')), ms);
+  });
+  promise.catch(() => {});
+  return {
+    race: Promise.race([promise, timeoutPromise]),
+    clear: () => clearTimeout(timeoutId)
+  };
 }
 
 function downloadElementAsPdf(elementId, filename, triggerBtn) {
   const target = document.getElementById(elementId);
   if (!target) return;
 
-  if (typeof window.html2canvas !== 'function' || !window.jspdf || typeof window.jspdf.jsPDF !== 'function') {
+  if (typeof window.html2pdf !== 'function') {
     alert('PDF library is still loading or offline. Opening Print dialog where you can choose "Save as PDF".');
     printCleanElement(elementId);
     return;
@@ -2589,16 +2775,28 @@ function downloadElementAsPdf(elementId, filename, triggerBtn) {
     triggerBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving PDF...';
   }
 
-  renderElementToPdf(elementId)
-    .then((pdf) => {
-      if (!pdf) throw new Error('PDF render failed');
-      pdf.save(filename);
-    })
+  // The capture sandbox is position: fixed at (0,0) while html2canvas assumes
+  // scroll (0,0) — a scrolled page shifted the capture and cut content off at
+  // the right edge. Reset the scroll first, restore it afterwards.
+  const prevScrollX = window.scrollX;
+  const prevScrollY = window.scrollY;
+  window.scrollTo(0, 0);
+
+  const { sandbox, clone, captureWidth } = buildOffscreenPdfSandbox(target);
+
+  const pdfTask = withPdfTimeout(
+    window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(clone).save(),
+    30000
+  );
+  pdfTask.race
     .catch(() => {
       alert('Direct PDF download failed. Opening Print dialog where you can choose "Save as PDF".');
       printCleanElement(elementId);
     })
     .finally(() => {
+      pdfTask.clear();
+      sandbox.remove();
+      window.scrollTo(prevScrollX, prevScrollY);
       if (triggerBtn) {
         triggerBtn.disabled = false;
         triggerBtn.innerHTML = originalHtml;
@@ -2610,35 +2808,44 @@ async function sendPdfAndTemplateToWhatsApp(elementId, filename, phoneDigits, wa
   const waUrl = `https://wa.me/91${phoneDigits}?text=${encodeURIComponent(waText)}`;
   const target = document.getElementById(elementId);
 
-  if (target && typeof window.html2canvas === 'function' && window.jspdf && typeof window.jspdf.jsPDF === 'function') {
+  if (target && typeof window.html2pdf === 'function') {
+    const prevScrollX = window.scrollX;
+    const prevScrollY = window.scrollY;
+    window.scrollTo(0, 0);
+    const { sandbox, clone, captureWidth } = buildOffscreenPdfSandbox(target);
     try {
-      const pdf = await renderElementToPdf(elementId);
-      const pdfBlob = pdf ? pdf.output('blob') : null;
-      if (pdfBlob) {
-        const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
+      const pdfTask = withPdfTimeout(
+        window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(clone).outputPdf('blob'),
+        30000
+      );
+      const pdfBlob = await pdfTask.race;
+      pdfTask.clear();
+      const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
 
-        // On mobile (iOS Safari / Android Chrome), native share attaches the actual PDF file + message
-        if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
-          await navigator.share({
-            files: [pdfFile],
-            title: filename,
-            text: waText
-          });
-          return;
-        }
-
-        // Desktop fallback: download the PDF automatically + open WhatsApp with the template
-        const blobUrl = URL.createObjectURL(pdfBlob);
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      // On mobile (iOS Safari / Android Chrome), native share attaches the actual PDF file + message
+      if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+        await navigator.share({
+          files: [pdfFile],
+          title: filename,
+          text: waText
+        });
+        return;
       }
+
+      // Desktop fallback: download the PDF automatically + open WhatsApp with the template
+      const blobUrl = URL.createObjectURL(pdfBlob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
     } catch (e) {
       // Ignore user-cancelled share or fallback to wa.me
+    } finally {
+      sandbox.remove();
+      window.scrollTo(prevScrollX, prevScrollY);
     }
   }
 
@@ -2758,29 +2965,45 @@ const ADULT_TEETH_LOWER = [
 
 const TOOTH_CONDITIONS = ['healthy', 'decay', 'rct', 'implant', 'crown', 'missing'];
 
+// --- Tooth charts: in-memory cache + Firestore ---------------------------
+// Firestore collection 'teeth_charts', one document per patient (doc id =
+// patient id). A patient with no saved chart gets a BLANK chart — no demo
+// findings are invented for real patients.
+let teethChartsCache = {};
+let teethChartsLoaded = false;
+
+function blankToothChart() {
+  return { teeth: {}, findings: '', medHistory: '' };
+}
+
 function getPatientToothChartData(patientId) {
-  const store = JSON.parse(localStorage.getItem('tc_teeth_charts') || '{}');
-  if (!store[patientId]) {
-    // Default conditions
-    store[patientId] = {
-      teeth: {
-        36: 'decay',
-        46: 'implant',
-        11: 'crown',
-        21: 'crown'
-      },
-      findings: 'Upper anterior spacing treated with aesthetic crowns. Missing #46 planned for surgical implant fixture.',
-      medHistory: 'No known drug allergies. Systemically healthy.'
-    };
-    localStorage.setItem('tc_teeth_charts', JSON.stringify(store));
-  }
-  return store[patientId];
+  if (teethChartsCache[patientId]) return teethChartsCache[patientId];
+  const chart = blankToothChart();
+  teethChartsCache[patientId] = chart;
+  return chart;
 }
 
 function savePatientToothChartData(patientId, data) {
-  const store = JSON.parse(localStorage.getItem('tc_teeth_charts') || '{}');
-  store[patientId] = data;
-  localStorage.setItem('tc_teeth_charts', JSON.stringify(store));
+  if (!patientId || !data) return;
+  teethChartsCache[patientId] = data;
+  if (!firebaseDb || !firebaseAuth || !firebaseAuth.currentUser) return;
+  firebaseDb.collection('teeth_charts').doc(String(patientId)).set(sanitizeForFirestore(data))
+    .then(() => setSyncStatus(true))
+    .catch((e) => { console.error('[ToothCare] Tooth chart sync failed:', e); setSyncStatus(false); });
+}
+
+async function loadTeethChartsFromFirestore() {
+  if (teethChartsLoaded) return;
+  if (!initFirebase() || !firebaseDb || !firebaseAuth || !firebaseAuth.currentUser) return;
+  try {
+    const snap = await firebaseDb.collection('teeth_charts').get();
+    snap.forEach(doc => { teethChartsCache[doc.id] = doc.data(); });
+    teethChartsLoaded = true;
+    setSyncStatus(true);
+  } catch (e) {
+    console.error('[ToothCare] Could not load tooth charts:', e);
+    setSyncStatus(false);
+  }
 }
 
 function init32TeethOdontogram() {

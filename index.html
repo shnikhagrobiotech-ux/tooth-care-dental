@@ -1212,7 +1212,7 @@
 
           <div class="auth-security-note">
             <i class="fa-solid fa-circle-info"></i>
-            <span>Note: database aane tak naya password sirf is browser/device par kaam karega.</span>
+            <span>Note: naya password turant sabhi devices par kaam karega (secure database se linked hai).</span>
           </div>
         </form>
       </div>
@@ -1244,7 +1244,7 @@
         <div class="pms-header-status-box">
           <div class="pms-live-indicator">
             <span class="pulse-dot-green"></span>
-            <span>Live Sync: <strong>ONLINE</strong></span>
+            <span>Live Sync: <strong id="pmsSyncStatus">ONLINE</strong></span>
           </div>
           <div class="pms-pass-badge" title="Master Clinic Security Access">
             <i class="fa-solid fa-shield-halved"></i>
@@ -2862,6 +2862,12 @@
     </div>
   </div>
 
+  <!-- Firebase SDK (compat builds, loaded synchronously before app.js so the
+       `firebase` global exists when app.js runs). Powers staff login (Auth)
+       and the clinic database (Firestore). -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="app.js"></script>
 </body>
 
