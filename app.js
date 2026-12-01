@@ -2680,14 +2680,15 @@ function sanitizePdfPart(text) {
   return String(text || 'Patient').trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Patient';
 }
 
-// Prepares the ORIGINAL paper element for capture and returns a restore
-// function. Earlier versions cloned the paper into an off-screen sandbox,
-// but html2canvas positions the capture by the element's document position,
-// so a moved clone was rendered shifted right by the paper's on-screen
-// offset (~560px) with content cut off at the edge (the Receipt stayed
-// byte-identical across runs; the Rx improved only partially, right edge
-// still cut). Capturing the original in place, with every scroll reset to
-// (0,0), avoids that entirely.
+// Prepares the paper element for capture and returns a restore function.
+// v5: the paper is TEMPORARILY MOVED out of the fixed dashboard modal into
+// a plain body-level wrapper at the document origin, captured, then moved
+// back. Every earlier approach failed the same way for the Receipt
+// (byte-identical clipped output across v2 fixed-sandbox, v3 absolute
+// sandbox and v4 original-in-place): html2canvas renders the capture
+// shifted right by the paper's on-screen offset (~560px) whenever the paper
+// sits inside that fixed modal — cloned or original. Moving the live paper
+// out removes the fixed ancestor entirely, so the capture starts at (0,0).
 function prepareElementForPdfCapture(target) {
   const overlay = document.createElement('div');
   overlay.style.position = 'fixed';
@@ -2704,6 +2705,36 @@ function prepareElementForPdfCapture(target) {
   overlay.innerHTML = '<div style="background:#43211e;border:1.5px solid #c88d58;padding:14px 24px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.4);"><i class="fa-solid fa-file-pdf" style="color:#e5ab75;margin-right:8px;"></i> Preparing A4 PDF...</div>';
   document.body.appendChild(overlay);
 
+  // Move the paper out of the fixed modal into a plain wrapper at the
+  // document origin; a comment marks its original spot for the move-back.
+  const parent = target.parentElement;
+  const next = target.nextSibling;
+  const placeholder = document.createComment('pdf-capture-placeholder');
+  if (parent) parent.insertBefore(placeholder, target);
+  const wrapper = document.createElement('div');
+  wrapper.style.position = 'absolute';
+  wrapper.style.left = '0';
+  wrapper.style.top = '0';
+  wrapper.style.width = '780px';
+  wrapper.style.background = '#ffffff';
+  wrapper.style.margin = '0';
+  wrapper.style.padding = '0';
+  wrapper.style.zIndex = '200000';
+  wrapper.appendChild(target);
+  document.body.appendChild(wrapper);
+
+  // Normalise the paper's own box for the capture; originals restored after.
+  const styleProps = ['width', 'maxWidth', 'boxSizing', 'boxShadow', 'margin', 'overflow', 'height', 'maxHeight'];
+  const origStyles = styleProps.map(p => [p, target.style[p]]);
+  target.style.width = '100%';
+  target.style.maxWidth = '100%';
+  target.style.boxSizing = 'border-box';
+  target.style.boxShadow = 'none';
+  target.style.margin = '0';
+  target.style.overflow = 'visible';
+  target.style.height = 'auto';
+  target.style.maxHeight = 'none';
+
   // Hide print-only controls inside the paper for the capture.
   const hidden = [];
   target.querySelectorAll('.no-print').forEach(el => {
@@ -2711,26 +2742,18 @@ function prepareElementForPdfCapture(target) {
     el.style.display = 'none';
   });
 
-  // Reset the window scroll and every scrollable ancestor's scroll so the
-  // paper is fully in view and viewport origin == document origin.
+  // Window scroll to (0,0) so document origin == viewport origin.
   const prevWindowScroll = { x: window.scrollX, y: window.scrollY };
   window.scrollTo(0, 0);
-  const scrolled = [];
-  let node = target.parentElement;
-  while (node) {
-    if (node.scrollLeft || node.scrollTop) {
-      scrolled.push([node, node.scrollLeft, node.scrollTop]);
-      node.scrollLeft = 0;
-      node.scrollTop = 0;
-    }
-    node = node.parentElement;
-  }
-  try { target.scrollIntoView({ block: 'start' }); } catch (e) {}
 
   return function restore() {
     overlay.remove();
     hidden.forEach(([el, display]) => { el.style.display = display; });
-    scrolled.forEach(([el, left, top]) => { el.scrollLeft = left; el.scrollTop = top; });
+    origStyles.forEach(([p, v]) => { target.style[p] = v; });
+    // Move the paper back to its original spot, then drop the wrapper.
+    if (parent) parent.insertBefore(target, next);
+    if (placeholder.parentNode) placeholder.parentNode.removeChild(placeholder);
+    wrapper.remove();
     window.scrollTo(prevWindowScroll.x, prevWindowScroll.y);
   };
 }
