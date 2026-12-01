@@ -481,7 +481,8 @@ function sanitizeForFirestore(value) {
 
 // Clinic UPI ID for the payment QR on the Billing tab. Empty = QR hidden.
 // Set to the clinic's real UPI ID (e.g. '9165125935@okhdfcbank') to show it.
-const CLINIC_UPI_ID = '';
+// Clinic's UPI ID for the billing QR (user-provided 1 Dec 2026, IDFC First Bank).
+const CLINIC_UPI_ID = 'toothcare2@idfcbank';
 
 // Active Rx Medicines in Memory
 let activeRxMedicines = [
