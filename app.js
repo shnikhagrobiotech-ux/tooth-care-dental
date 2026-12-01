@@ -2689,7 +2689,11 @@ function sanitizePdfPart(text) {
 // shifted right by the paper's on-screen offset (~560px) whenever the paper
 // sits inside that fixed modal — cloned or original. Moving the live paper
 // out removes the fixed ancestor entirely, so the capture starts at (0,0).
-function prepareElementForPdfCapture(target) {
+// v7: captureWidth is measured BEFORE the move (the paper's natural width
+// in the modal) and passed in, so a wide table is never cut off. Measuring
+// after the move (v5/v6) always returned <= 780 because the paper had
+// already been constrained to the 780px wrapper.
+function prepareElementForPdfCapture(target, captureWidth) {
   const overlay = document.createElement('div');
   overlay.style.position = 'fixed';
   overlay.style.inset = '0';
@@ -2715,7 +2719,7 @@ function prepareElementForPdfCapture(target) {
   wrapper.style.position = 'absolute';
   wrapper.style.left = '0';
   wrapper.style.top = '0';
-  wrapper.style.width = '780px';
+  wrapper.style.width = (captureWidth || 780) + 'px';
   wrapper.style.background = '#ffffff';
   wrapper.style.margin = '0';
   wrapper.style.padding = '0';
@@ -2807,11 +2811,11 @@ function downloadElementAsPdf(elementId, filename, triggerBtn) {
     triggerBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving PDF...';
   }
 
-  // Capture the ORIGINAL paper in place (see prepareElementForPdfCapture):
-  // cloning it into an off-screen sandbox shifted the capture right and cut
-  // content off at the edge.
-  const restore = prepareElementForPdfCapture(target);
-  const captureWidth = Math.max(780, target.scrollWidth || 780);
+  // v7: measure the paper's natural width BEFORE moving/constraining it,
+  // so a wide table (Receipt Amount column, Rx doctor line) is never cut
+  // off. +8px guards against sub-pixel rounding at the right edge.
+  const captureWidth = Math.max(780, (target.scrollWidth || 780) + 8);
+  const restore = prepareElementForPdfCapture(target, captureWidth);
 
   const pdfTask = withPdfTimeout(
     window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(target).save(),
@@ -2837,8 +2841,9 @@ async function sendPdfAndTemplateToWhatsApp(elementId, filename, phoneDigits, wa
   const target = document.getElementById(elementId);
 
   if (target && typeof window.html2pdf === 'function') {
-    const restore = prepareElementForPdfCapture(target);
-    const captureWidth = Math.max(780, target.scrollWidth || 780);
+    // v7: measure natural width before the move (see downloadElementAsPdf).
+    const captureWidth = Math.max(780, (target.scrollWidth || 780) + 8);
+    const restore = prepareElementForPdfCapture(target, captureWidth);
     try {
       const pdfTask = withPdfTimeout(
         window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(target).outputPdf('blob'),
