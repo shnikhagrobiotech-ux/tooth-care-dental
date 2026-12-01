@@ -5831,6 +5831,21 @@ button, input, select, textarea {
   line-height: 1.5;
 }
 
+/* v9: keep the Final Bill's stamp + signatures, table rows and footer notes
+   together when the multi-page PDF is split, so the stamp is never cut
+   across two pages. (The Final Bill PDF uses pagebreak ['css', 'legacy']
+   instead of 'avoid-all', which left huge blank gaps.) */
+.final-bill-paper .final-clearance-container,
+.final-bill-paper .final-file-footer-notes {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.final-bill-paper .final-bill-table tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
 /* Letterhead Clinic Header */
 .final-letterhead-top {
   display: flex;

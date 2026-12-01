@@ -2762,7 +2762,7 @@ function prepareElementForPdfCapture(target, captureWidth) {
   };
 }
 
-function getPdfOptions(filename, captureWidth = 780) {
+function getPdfOptions(filename, captureWidth = 780, pagebreakMode = ['avoid-all', 'css', 'legacy']) {
   return {
     margin: [8, 8, 10, 8],
     filename: filename,
@@ -2776,7 +2776,12 @@ function getPdfOptions(filename, captureWidth = 780) {
     // exact defect seen in v2, v3, v4 and v5 alike.
     html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0, width: captureWidth },
     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-    pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+    // v9: pagebreak mode is overridable. The Final Bill is the only
+    // multi-page paper; 'avoid-all' pushed whole sections to the next
+    // page and left huge blank gaps (and still split the stamp across
+    // pages 2–3). It uses ['css', 'legacy'] + CSS break-inside: avoid
+    // on the stamp/signatures block and table rows instead.
+    pagebreak: { mode: pagebreakMode }
   };
 }
 
@@ -2795,7 +2800,7 @@ function withPdfTimeout(promise, ms) {
   };
 }
 
-function downloadElementAsPdf(elementId, filename, triggerBtn) {
+function downloadElementAsPdf(elementId, filename, triggerBtn, pagebreakMode) {
   const target = document.getElementById(elementId);
   if (!target) return;
 
@@ -2818,7 +2823,7 @@ function downloadElementAsPdf(elementId, filename, triggerBtn) {
   const restore = prepareElementForPdfCapture(target, captureWidth);
 
   const pdfTask = withPdfTimeout(
-    window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(target).save(),
+    window.html2pdf().set(getPdfOptions(filename, captureWidth, pagebreakMode)).from(target).save(),
     30000
   );
   pdfTask.race
@@ -2885,7 +2890,11 @@ async function sendPdfAndTemplateToWhatsApp(elementId, filename, phoneDigits, wa
 window.saveFullFinalBillPdf = function(btn) {
   const patientName = activeFinalBillPatient ? activeFinalBillPatient.name : 'Patient';
   const dateStr = new Date().toISOString().split('T')[0];
-  downloadElementAsPdf('finalBillPrintablePaper', `ToothCare_FinalBill_${sanitizePdfPart(patientName)}_${dateStr}.pdf`, btn);
+  // v9: Final Bill is multi-page — use ['css', 'legacy'] (no 'avoid-all')
+  // so pages fill evenly instead of leaving huge blank gaps; the stamp /
+  // signatures block and table rows are kept together via CSS
+  // break-inside: avoid (see styles.css).
+  downloadElementAsPdf('finalBillPrintablePaper', `ToothCare_FinalBill_${sanitizePdfPart(patientName)}_${dateStr}.pdf`, btn, ['css', 'legacy']);
 };
 
 window.sendFullFinalBillWhatsApp = function() {
