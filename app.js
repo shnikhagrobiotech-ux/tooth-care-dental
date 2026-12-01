@@ -2680,7 +2680,15 @@ function sanitizePdfPart(text) {
   return String(text || 'Patient').trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Patient';
 }
 
-function buildOffscreenPdfSandbox(target) {
+// Prepares the ORIGINAL paper element for capture and returns a restore
+// function. Earlier versions cloned the paper into an off-screen sandbox,
+// but html2canvas positions the capture by the element's document position,
+// so a moved clone was rendered shifted right by the paper's on-screen
+// offset (~560px) with content cut off at the edge (the Receipt stayed
+// byte-identical across runs; the Rx improved only partially, right edge
+// still cut). Capturing the original in place, with every scroll reset to
+// (0,0), avoids that entirely.
+function prepareElementForPdfCapture(target) {
   const overlay = document.createElement('div');
   overlay.style.position = 'fixed';
   overlay.style.inset = '0';
@@ -2694,46 +2702,36 @@ function buildOffscreenPdfSandbox(target) {
   overlay.style.fontWeight = '700';
   overlay.style.fontSize = '1rem';
   overlay.innerHTML = '<div style="background:#43211e;border:1.5px solid #c88d58;padding:14px 24px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.4);"><i class="fa-solid fa-file-pdf" style="color:#e5ab75;margin-right:8px;"></i> Preparing A4 PDF...</div>';
-
-  const sandbox = document.createElement('div');
-  // absolute (not fixed) at the document origin: html2canvas mis-positions
-  // clones that live inside a fixed container, shifting the capture right by
-  // the paper's on-screen offset (~560px) and cutting content off at the edge.
-  sandbox.style.position = 'absolute';
-  sandbox.style.left = '0';
-  sandbox.style.top = '0';
-  sandbox.style.width = '780px';
-  sandbox.style.background = '#ffffff';
-  sandbox.style.padding = '0';
-  sandbox.style.margin = '0';
-  sandbox.style.zIndex = '200000';
-
-  const clone = target.cloneNode(true);
-  clone.querySelectorAll('.no-print').forEach(el => { el.style.display = 'none'; });
-  clone.style.width = '100%';
-  clone.style.maxWidth = '100%';
-  clone.style.boxSizing = 'border-box';
-  clone.style.boxShadow = 'none';
-  clone.style.margin = '0';
-  clone.style.overflow = 'visible';
-  clone.style.height = 'auto';
-  clone.style.maxHeight = 'none';
-  sandbox.appendChild(clone);
-
-  document.body.appendChild(sandbox);
   document.body.appendChild(overlay);
 
-  const captureWidth = Math.max(780, clone.scrollWidth || 780);
+  // Hide print-only controls inside the paper for the capture.
+  const hidden = [];
+  target.querySelectorAll('.no-print').forEach(el => {
+    hidden.push([el, el.style.display]);
+    el.style.display = 'none';
+  });
 
-  return {
-    sandbox: {
-      remove: () => {
-        sandbox.remove();
-        overlay.remove();
-      }
-    },
-    clone,
-    captureWidth
+  // Reset the window scroll and every scrollable ancestor's scroll so the
+  // paper is fully in view and viewport origin == document origin.
+  const prevWindowScroll = { x: window.scrollX, y: window.scrollY };
+  window.scrollTo(0, 0);
+  const scrolled = [];
+  let node = target.parentElement;
+  while (node) {
+    if (node.scrollLeft || node.scrollTop) {
+      scrolled.push([node, node.scrollLeft, node.scrollTop]);
+      node.scrollLeft = 0;
+      node.scrollTop = 0;
+    }
+    node = node.parentElement;
+  }
+  try { target.scrollIntoView({ block: 'start' }); } catch (e) {}
+
+  return function restore() {
+    overlay.remove();
+    hidden.forEach(([el, display]) => { el.style.display = display; });
+    scrolled.forEach(([el, left, top]) => { el.scrollLeft = left; el.scrollTop = top; });
+    window.scrollTo(prevWindowScroll.x, prevWindowScroll.y);
   };
 }
 
@@ -2779,17 +2777,14 @@ function downloadElementAsPdf(elementId, filename, triggerBtn) {
     triggerBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving PDF...';
   }
 
-  // The capture sandbox is position: fixed at (0,0) while html2canvas assumes
-  // scroll (0,0) — a scrolled page shifted the capture and cut content off at
-  // the right edge. Reset the scroll first, restore it afterwards.
-  const prevScrollX = window.scrollX;
-  const prevScrollY = window.scrollY;
-  window.scrollTo(0, 0);
-
-  const { sandbox, clone, captureWidth } = buildOffscreenPdfSandbox(target);
+  // Capture the ORIGINAL paper in place (see prepareElementForPdfCapture):
+  // cloning it into an off-screen sandbox shifted the capture right and cut
+  // content off at the edge.
+  const restore = prepareElementForPdfCapture(target);
+  const captureWidth = Math.max(780, target.scrollWidth || 780);
 
   const pdfTask = withPdfTimeout(
-    window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(clone).save(),
+    window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(target).save(),
     30000
   );
   pdfTask.race
@@ -2799,8 +2794,7 @@ function downloadElementAsPdf(elementId, filename, triggerBtn) {
     })
     .finally(() => {
       pdfTask.clear();
-      sandbox.remove();
-      window.scrollTo(prevScrollX, prevScrollY);
+      restore();
       if (triggerBtn) {
         triggerBtn.disabled = false;
         triggerBtn.innerHTML = originalHtml;
@@ -2813,13 +2807,11 @@ async function sendPdfAndTemplateToWhatsApp(elementId, filename, phoneDigits, wa
   const target = document.getElementById(elementId);
 
   if (target && typeof window.html2pdf === 'function') {
-    const prevScrollX = window.scrollX;
-    const prevScrollY = window.scrollY;
-    window.scrollTo(0, 0);
-    const { sandbox, clone, captureWidth } = buildOffscreenPdfSandbox(target);
+    const restore = prepareElementForPdfCapture(target);
+    const captureWidth = Math.max(780, target.scrollWidth || 780);
     try {
       const pdfTask = withPdfTimeout(
-        window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(clone).outputPdf('blob'),
+        window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(target).outputPdf('blob'),
         30000
       );
       const pdfBlob = await pdfTask.race;
@@ -2848,8 +2840,7 @@ async function sendPdfAndTemplateToWhatsApp(elementId, filename, phoneDigits, wa
     } catch (e) {
       // Ignore user-cancelled share or fallback to wa.me
     } finally {
-      sandbox.remove();
-      window.scrollTo(prevScrollX, prevScrollY);
+      restore();
     }
   }
 
