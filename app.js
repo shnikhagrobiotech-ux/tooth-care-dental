@@ -403,6 +403,22 @@ function initMobileLinkModal() {
    ========================================================================== */
 const MASTER_CLINIC_PASSWORD = 'Adiya_9755';
 
+// Staff password: the master password above is the default. When staff change
+// the password (Change Password in the PMS header), the new one is stored in
+// this browser's localStorage and used instead. Until the Firebase database
+// is live, a changed password applies only on this browser/device.
+function getStaffPassword() {
+  return localStorage.getItem('tc_staff_password') || MASTER_CLINIC_PASSWORD;
+}
+
+function setStaffPassword(newPassword) {
+  localStorage.setItem('tc_staff_password', newPassword);
+}
+
+// Clinic UPI ID for the payment QR on the Billing tab. Empty = QR hidden.
+// Set to the clinic's real UPI ID (e.g. '9165125935@okhdfcbank') to show it.
+const CLINIC_UPI_ID = '';
+
 // Active Rx Medicines in Memory
 let activeRxMedicines = [
   { name: 'Augmentin 625mg', dose: '1 Tab', freq: 'Twice daily after food (BD)', duration: '5 Days' },
@@ -452,12 +468,20 @@ function initStaffPortal() {
     closeLoginBtn.addEventListener('click', () => loginModal.classList.remove('open'));
   }
   if (closeDashBtn && dashModal) {
-    closeDashBtn.addEventListener('click', () => dashModal.classList.remove('open'));
+    // Closing the dashboard must lock the session too — otherwise reopening
+    // the portal skips the password (it only hid the modal before).
+    closeDashBtn.addEventListener('click', () => {
+      if (typeof window.handleStaffLogout === 'function') window.handleStaffLogout();
+      else dashModal.classList.remove('open');
+    });
   }
 
   window.addEventListener('click', (e) => {
     if (e.target === loginModal) loginModal.classList.remove('open');
-    if (e.target === dashModal) dashModal.classList.remove('open');
+    if (e.target === dashModal) {
+      if (typeof window.handleStaffLogout === 'function') window.handleStaffLogout();
+      else dashModal.classList.remove('open');
+    }
   });
 
   // Setup default data
@@ -479,7 +503,7 @@ window.handleStaffPassLogin = function(event) {
   const errorBox = document.getElementById('staffPassError');
   const val = passInput ? passInput.value.trim() : '';
 
-  if (val === MASTER_CLINIC_PASSWORD) {
+  if (val === getStaffPassword()) {
     // Authentication Successful!
     sessionStorage.setItem('tc_staff_authenticated', 'true');
     if (errorBox) errorBox.style.display = 'none';
@@ -532,6 +556,66 @@ window.handleStaffLogout = function() {
   document.getElementById('staffDashboardModal')?.classList.remove('open');
 };
 
+window.openStaffPasswordModal = function() {
+  const modal = document.getElementById('staffPasswordModal');
+  if (!modal) return;
+  const err = document.getElementById('staffPassChangeError');
+  const ok = document.getElementById('staffPassChangeSuccess');
+  if (err) err.style.display = 'none';
+  if (ok) ok.style.display = 'none';
+  ['staffCurrentPassInput', 'staffNewPassInput', 'staffConfirmPassInput'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  modal.classList.add('open');
+  setTimeout(() => document.getElementById('staffCurrentPassInput')?.focus(), 150);
+};
+
+window.closeStaffPasswordModal = function() {
+  document.getElementById('staffPasswordModal')?.classList.remove('open');
+};
+
+window.handleStaffPasswordChange = function(event) {
+  event.preventDefault();
+  const current = document.getElementById('staffCurrentPassInput')?.value.trim() || '';
+  const next = document.getElementById('staffNewPassInput')?.value.trim() || '';
+  const confirm = document.getElementById('staffConfirmPassInput')?.value.trim() || '';
+  const err = document.getElementById('staffPassChangeError');
+  const ok = document.getElementById('staffPassChangeSuccess');
+  const showErr = (msg) => {
+    if (ok) ok.style.display = 'none';
+    if (err) { err.textContent = msg; err.style.display = 'block'; }
+  };
+
+  if (current !== getStaffPassword()) {
+    showErr('⛔ Current password galat hai. Dobara check karke likhein.');
+    return;
+  }
+  if (next.length < 6) {
+    showErr('⛔ New password kam se kam 6 characters ka hona chahiye.');
+    return;
+  }
+  if (next !== confirm) {
+    showErr('⛔ New password aur confirm password match nahi kar rahe.');
+    return;
+  }
+  if (next === current) {
+    showErr('⛔ New password current password se alag hona chahiye.');
+    return;
+  }
+
+  setStaffPassword(next);
+  if (err) err.style.display = 'none';
+  if (ok) {
+    ok.textContent = '✓ Password change ho gaya. Agli baar login ke liye naya password use hoga.';
+    ok.style.display = 'block';
+  }
+  ['staffCurrentPassInput', 'staffNewPassInput', 'staffConfirmPassInput'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+};
+
 /* ==========================================================================
    PMS TAB SWITCHING ENGINE
    ========================================================================== */
@@ -570,6 +654,11 @@ window.switchPmsTab = function(targetTabId) {
   } else if (targetTabId === 'tab-billing') {
     syncPatientSelectors();
     syncBillPatient();
+  } else if (targetTabId === 'tab-history') {
+    syncPatientSelectors();
+    renderPatientHistory();
+  } else if (targetTabId === 'tab-reminders') {
+    renderReminders();
   }
 };
 
@@ -577,148 +666,10 @@ window.switchPmsTab = function(targetTabId) {
    MODULE 1: APPOINTMENTS & WEBSITE ONLINE BOOKINGS (EXPANDED CLINICAL QUEUE)
    ========================================================================== */
 function initDefaultAppointmentsQueue() {
-  const v = localStorage.getItem('tc_queue_v4');
-  if (!v) {
-    const today = new Date().toISOString().split('T')[0];
-    const defaultData = [
-      {
-        id: 'TC-WEB-201',
-        name: 'Rajesh Sharma',
-        phone: '9826012345',
-        ageSex: '38 / Male',
-        dob: '1986-04-12',
-        doctor: 'Dr. Sachin Panwar (BDS • Oral & Dental Surgeon)',
-        service: '01. Dental Implant Surgery',
-        problem: 'Upper molar missing for 6 months, difficulty masticating/chewing.',
-        affectedTeeth: 'Tooth #16 (Maxillary Right 1st Molar)',
-        painSeverity: 'Moderate Pain (4-6/10)',
-        procedures: ['Titanium Dental Implant Surgery', 'Zirconia Ceramic Crown'],
-        duration: '2 Stages (3 Months Osseointegration)',
-        sittings: '3 Sittings',
-        nextVisit: 'Tomorrow at 11:30 AM',
-        totalFee: 29500,
-        advancePaid: 10000,
-        balanceDue: 19500,
-        paymentMode: 'UPI (GPay)',
-        paymentStatus: 'Advance Received (Balance Pending)',
-        advice: 'Soft diet for 48 hours. Take prescribed antibiotics on time.',
-        date: today,
-        time: '11:30 AM',
-        notes: 'Needs surgical titanium screw fixture followed by CAD/CAM zirconia crown.',
-        status: 'Confirmed',
-        medHistory: { diabetes: false, bp: false, cardiac: false, bloodthinners: false, pregnancy: false, asthma: false, allergy: false }
-      },
-      {
-        id: 'TC-WEB-202',
-        name: 'Priya Patel',
-        phone: '9425067890',
-        ageSex: '24 / Female',
-        dob: '2000-09-18',
-        doctor: 'Dr. Sachin Panwar (BDS • Oral & Dental Surgeon)',
-        service: '02. Clear Aligners & Invisible Braces',
-        problem: 'Mild anterior crowding and midline spacing. Seeking invisible aligner trays.',
-        affectedTeeth: 'Upper & Lower Anterior Arch',
-        painSeverity: 'Painless / Aesthetic Concern',
-        procedures: ['Clear Aligners & Invisible Braces'],
-        duration: '6 to 9 Months (Clear Aligners Progression)',
-        sittings: 'Monthly Trays Review',
-        nextVisit: 'Friday at 04:30 PM',
-        totalFee: 65000,
-        advancePaid: 25000,
-        balanceDue: 40000,
-        paymentMode: 'Debit / Credit Card',
-        paymentStatus: 'Advance Received (Balance Pending)',
-        advice: 'Wear aligners 22 hours daily; remove only while eating or brushing.',
-        date: today,
-        time: '04:30 PM',
-        notes: '3D intraoral digital scan scheduled for customized tray fabrication.',
-        status: 'In-Chair',
-        medHistory: { diabetes: false, bp: false, cardiac: false, bloodthinners: false, pregnancy: false, asthma: false, allergy: false }
-      },
-      {
-        id: 'TC-103',
-        name: 'Amit Verma',
-        phone: '9893045678',
-        ageSex: '42 / Male',
-        dob: '1982-11-05',
-        doctor: 'Dr. Sankalp Shukla (BDS Dental Surgeon)',
-        service: '03. Painless Root Canal (RCT)',
-        problem: 'Severe acute pain on hot & cold drinks with throbbing night pain.',
-        affectedTeeth: 'Tooth #36 (Mandibular Left 1st Molar)',
-        painSeverity: 'Severe Acute Pain (7-9/10)',
-        procedures: ['Painless Root Canal Treatment (RCT)', 'Zirconia Ceramic Crown'],
-        duration: '2 Sittings (Over 7 - 10 Days)',
-        sittings: '2 Sittings',
-        nextVisit: 'Today at 06:15 PM',
-        totalFee: 8000,
-        advancePaid: 3500,
-        balanceDue: 4500,
-        paymentMode: 'Cash Payment',
-        paymentStatus: 'Advance Received (Balance Pending)',
-        advice: 'Single-visit rotary RCT under local anesthesia followed by core build-up.',
-        date: today,
-        time: '06:15 PM',
-        notes: 'Deep occlusal caries with pulpal involvement.',
-        status: 'Waiting',
-        medHistory: { diabetes: false, bp: true, cardiac: false, bloodthinners: false, pregnancy: false, asthma: false, allergy: false }
-      },
-      {
-        id: 'TC-104',
-        name: 'Sunita Jain',
-        phone: '9752089123',
-        ageSex: '49 / Female',
-        dob: '1975-03-21',
-        doctor: 'Dr. Sankalp Shukla (BDS Dental Surgeon)',
-        service: '06. Periodontal Gum Care & Deep Scaling',
-        problem: 'Bleeding Gums & Pyorrhea (Gum Bleeding on brushing, bad breath, subgingival calculus).',
-        affectedTeeth: 'Full Mouth Periodontal Pockets & Subgingival Calculus',
-        painSeverity: 'Moderate Pain (4-6/10)',
-        procedures: ['Ultrasonic Deep Scaling & Polishing', 'Subgingival Curettage & Root Planing'],
-        duration: '2 Sittings (Over 7 - 10 Days)',
-        sittings: '2 Sittings',
-        nextVisit: 'Today at 07:30 PM',
-        totalFee: 3200,
-        advancePaid: 1500,
-        balanceDue: 1700,
-        paymentMode: 'UPI (PhonePe)',
-        paymentStatus: 'Advance Received (Balance Pending)',
-        advice: 'Rinse with Hexidine 0.2% mouthwash twice daily. Gentle circular brushing. Avoid hard foods.',
-        date: today,
-        time: '07:30 PM',
-        notes: 'Ultrasonic subgingival debridement and irrigation with Betadine.',
-        status: 'Confirmed',
-        medHistory: { diabetes: true, bp: false, cardiac: false, bloodthinners: false, pregnancy: false, asthma: false, allergy: true }
-      },
-      {
-        id: 'TC-105',
-        name: 'Rohit Mehta',
-        phone: '9179034567',
-        ageSex: '31 / Male',
-        dob: '1993-08-14',
-        doctor: 'Dr. Sachin Panwar (BDS • Oral & Dental Surgeon)',
-        service: '05. Porcelain Veneers',
-        problem: 'Diastema (front gap) between upper central incisors.',
-        affectedTeeth: 'Tooth #11 & #21',
-        painSeverity: 'Painless / Aesthetic Concern',
-        procedures: ['Porcelain Veneers / Smile Design'],
-        duration: '2 Sittings (Over 7 - 10 Days)',
-        sittings: '2 Sittings',
-        nextVisit: 'Follow-up in 1 Month',
-        totalFee: 19000,
-        advancePaid: 19000,
-        balanceDue: 0,
-        paymentMode: 'UPI (GPay)',
-        paymentStatus: 'Fully Paid',
-        advice: 'Veneers cemented with resin adhesive. Maintain routine flossing.',
-        date: today,
-        time: '08:15 PM',
-        notes: 'Aesthetic smile line restored successfully.',
-        status: 'Completed',
-        medHistory: { diabetes: false, bp: false, cardiac: false, bloodthinners: false, pregnancy: false, asthma: false, allergy: false }
-      }
-    ];
-    localStorage.setItem('tc_appointments_queue', JSON.stringify(defaultData));
-    localStorage.setItem('tc_queue_v4', 'true');
+  // No demo data: the clinic starts with an empty queue. The 5 demo patients
+  // were removed before handover (1 Dec 2026) — real records only from now on.
+  if (!localStorage.getItem('tc_appointments_queue')) {
+    localStorage.setItem('tc_appointments_queue', JSON.stringify([]));
   }
 }
 
@@ -792,6 +743,9 @@ window.filterPmsAppointments = function() {
 window.renderPmsAppointments = function() {
   const tbody = document.getElementById('pmsAppointmentsTbody');
   if (!tbody) return;
+
+  // Keep the Reminders tab badge (tomorrow's appointments) in sync.
+  if (typeof updateReminderBadge === 'function') updateReminderBadge();
 
   const queue = getAppointmentsQueue();
   const searchKw = (document.getElementById('pmsSearchInput')?.value || '').toLowerCase().trim();
@@ -2525,11 +2479,14 @@ function buildOffscreenPdfSandbox(target) {
   sandbox.style.position = 'fixed';
   sandbox.style.left = '0';
   sandbox.style.top = '0';
-  sandbox.style.width = '780px';
+  // Fixed A4 width (210mm at 96dpi) so the captured paper is exactly one page
+  // wide — no scrollWidth guessing, no overflow shifting the layout.
+  sandbox.style.width = '794px';
   sandbox.style.background = '#ffffff';
   sandbox.style.padding = '0';
   sandbox.style.margin = '0';
   sandbox.style.zIndex = '200000';
+  sandbox.style.overflow = 'hidden';
 
   const clone = target.cloneNode(true);
   clone.querySelectorAll('.no-print').forEach(el => { el.style.display = 'none'; });
@@ -2546,8 +2503,6 @@ function buildOffscreenPdfSandbox(target) {
   document.body.appendChild(sandbox);
   document.body.appendChild(overlay);
 
-  const captureWidth = Math.max(780, clone.scrollWidth || 780);
-
   return {
     sandbox: {
       remove: () => {
@@ -2555,27 +2510,74 @@ function buildOffscreenPdfSandbox(target) {
         overlay.remove();
       }
     },
-    clone,
-    captureWidth
+    clone
   };
 }
 
-function getPdfOptions(filename, captureWidth = 780) {
-  return {
-    margin: [8, 8, 10, 8],
-    filename: filename,
-    image: { type: 'jpeg', quality: 0.98 },
-    html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0, x: 0, y: 0, width: captureWidth },
-    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-    pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
-  };
+// A4 page geometry (mm). The PDF is built from a screenshot of the paper, so the
+// image is placed with explicit dimensions instead of relying on html2pdf's
+// implicit fitting — that implicit fitting clipped content whenever the page
+// was scrolled when the PDF was made.
+const PDF_A4_WIDTH_MM = 210;
+const PDF_A4_HEIGHT_MM = 297;
+const PDF_MARGIN_MM = 8;
+const PDF_CAPTURE_WIDTH_PX = 794; // 210mm at 96dpi
+
+// Renders the printable paper into a jsPDF document (one A4 page, or more if
+// the paper is taller than a page). Returns null when the PDF libraries have
+// not loaded yet.
+async function renderElementToPdf(elementId) {
+  const target = document.getElementById(elementId);
+  if (!target) return null;
+  if (typeof window.html2canvas !== 'function' || !window.jspdf || typeof window.jspdf.jsPDF !== 'function') return null;
+
+  // html2canvas renders fixed-position elements at their document position, so
+  // a scrolled page shifted the capture (content pushed right and cut off at
+  // the page edge). Reset the scroll first, restore it afterwards.
+  const prevScrollX = window.scrollX;
+  const prevScrollY = window.scrollY;
+  window.scrollTo(0, 0);
+
+  const { sandbox, clone } = buildOffscreenPdfSandbox(target);
+  try {
+    const canvas = await window.html2canvas(clone, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      scrollX: 0,
+      scrollY: 0,
+      width: PDF_CAPTURE_WIDTH_PX,
+      windowWidth: PDF_CAPTURE_WIDTH_PX
+    });
+
+    const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+    const imgWidth = PDF_A4_WIDTH_MM - PDF_MARGIN_MM * 2;
+    const imgHeight = (canvas.height * imgWidth) / canvas.width;
+    const imgData = canvas.toDataURL('image/jpeg', 0.98);
+    const pageContentHeight = PDF_A4_HEIGHT_MM - PDF_MARGIN_MM * 2;
+
+    let heightLeft = imgHeight;
+    let position = PDF_MARGIN_MM;
+    pdf.addImage(imgData, 'JPEG', PDF_MARGIN_MM, position, imgWidth, imgHeight);
+    heightLeft -= pageContentHeight;
+    while (heightLeft > 0) {
+      position = heightLeft - imgHeight + PDF_MARGIN_MM;
+      pdf.addPage();
+      pdf.addImage(imgData, 'JPEG', PDF_MARGIN_MM, position, imgWidth, imgHeight);
+      heightLeft -= pageContentHeight;
+    }
+    return pdf;
+  } finally {
+    sandbox.remove();
+    window.scrollTo(prevScrollX, prevScrollY);
+  }
 }
 
 function downloadElementAsPdf(elementId, filename, triggerBtn) {
   const target = document.getElementById(elementId);
   if (!target) return;
 
-  if (typeof window.html2pdf !== 'function') {
+  if (typeof window.html2canvas !== 'function' || !window.jspdf || typeof window.jspdf.jsPDF !== 'function') {
     alert('PDF library is still loading or offline. Opening Print dialog where you can choose "Save as PDF".');
     printCleanElement(elementId);
     return;
@@ -2587,15 +2589,16 @@ function downloadElementAsPdf(elementId, filename, triggerBtn) {
     triggerBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving PDF...';
   }
 
-  const { sandbox, clone, captureWidth } = buildOffscreenPdfSandbox(target);
-
-  window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(clone).save()
+  renderElementToPdf(elementId)
+    .then((pdf) => {
+      if (!pdf) throw new Error('PDF render failed');
+      pdf.save(filename);
+    })
     .catch(() => {
       alert('Direct PDF download failed. Opening Print dialog where you can choose "Save as PDF".');
       printCleanElement(elementId);
     })
     .finally(() => {
-      sandbox.remove();
       if (triggerBtn) {
         triggerBtn.disabled = false;
         triggerBtn.innerHTML = originalHtml;
@@ -2607,35 +2610,35 @@ async function sendPdfAndTemplateToWhatsApp(elementId, filename, phoneDigits, wa
   const waUrl = `https://wa.me/91${phoneDigits}?text=${encodeURIComponent(waText)}`;
   const target = document.getElementById(elementId);
 
-  if (target && typeof window.html2pdf === 'function') {
-    const { sandbox, clone, captureWidth } = buildOffscreenPdfSandbox(target);
+  if (target && typeof window.html2canvas === 'function' && window.jspdf && typeof window.jspdf.jsPDF === 'function') {
     try {
-      const pdfBlob = await window.html2pdf().set(getPdfOptions(filename, captureWidth)).from(clone).outputPdf('blob');
-      const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
+      const pdf = await renderElementToPdf(elementId);
+      const pdfBlob = pdf ? pdf.output('blob') : null;
+      if (pdfBlob) {
+        const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
 
-      // On mobile (iOS Safari / Android Chrome), native share attaches the actual PDF file + message
-      if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
-        await navigator.share({
-          files: [pdfFile],
-          title: filename,
-          text: waText
-        });
-        return;
+        // On mobile (iOS Safari / Android Chrome), native share attaches the actual PDF file + message
+        if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+          await navigator.share({
+            files: [pdfFile],
+            title: filename,
+            text: waText
+          });
+          return;
+        }
+
+        // Desktop fallback: download the PDF automatically + open WhatsApp with the template
+        const blobUrl = URL.createObjectURL(pdfBlob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
       }
-
-      // Desktop fallback: download the PDF automatically + open WhatsApp with the template
-      const blobUrl = URL.createObjectURL(pdfBlob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
     } catch (e) {
       // Ignore user-cancelled share or fallback to wa.me
-    } finally {
-      sandbox.remove();
     }
   }
 
@@ -2885,6 +2888,7 @@ function syncPatientSelectors() {
   const billSelect = document.getElementById('billPatientSelect');
   const rvgSelect = document.getElementById('rvgPatientSelect');
   const waHubSelect = document.getElementById('waHubPatientSelect');
+  const historySelect = document.getElementById('historyPatientSelect');
 
   const optionsHtml = queue.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.phone)})</option>`).join('');
 
@@ -2893,7 +2897,137 @@ function syncPatientSelectors() {
   if (billSelect) billSelect.innerHTML = optionsHtml;
   if (rvgSelect) rvgSelect.innerHTML = optionsHtml;
   if (waHubSelect) waHubSelect.innerHTML = optionsHtml;
+  if (historySelect) historySelect.innerHTML = optionsHtml;
 }
+
+/* ==========================================================================
+   PATIENT HISTORY, APPOINTMENT REMINDERS & UPI QR
+   ========================================================================== */
+function normalizePhoneDigits(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function formatRecordDate(isoDate) {
+  if (!isoDate) return '—';
+  const d = new Date(isoDate + 'T00:00:00');
+  return isNaN(d) ? isoDate : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+// Patient History: all visits of one patient (matched by phone number),
+// newest first, with totals.
+window.renderPatientHistory = function() {
+  const select = document.getElementById('historyPatientSelect');
+  const tbody = document.getElementById('historyTbody');
+  const summaryEl = document.getElementById('historySummary');
+  const emptyNote = document.getElementById('historyEmptyNote');
+  if (!tbody) return;
+  const queue = getAppointmentsQueue();
+  const patient = queue.find(a => a.id === select?.value) || queue[0];
+  if (!patient) {
+    tbody.innerHTML = '';
+    if (summaryEl) summaryEl.textContent = '';
+    if (emptyNote) emptyNote.textContent = 'Abhi koi patient record nahi hai.';
+    return;
+  }
+  const phone = normalizePhoneDigits(patient.phone);
+  const visits = queue
+    .filter(a => normalizePhoneDigits(a.phone) === phone)
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const totalFee = visits.reduce((s, v) => s + (Number(v.totalFee) || 0), 0);
+  const totalPaid = visits.reduce((s, v) => s + (Number(v.advancePaid) || 0), 0);
+  const totalBalance = visits.reduce((s, v) => s + (Number(v.balanceDue) || 0), 0);
+
+  if (summaryEl) {
+    summaryEl.textContent = `${patient.name} — ${visits.length} visit(s) • Total billed: ₹${totalFee.toLocaleString('en-IN')} • Paid: ₹${totalPaid.toLocaleString('en-IN')} • Outstanding: ₹${totalBalance.toLocaleString('en-IN')}`;
+  }
+  tbody.innerHTML = visits.map(v => `
+    <tr>
+      <td>${formatRecordDate(v.date)}${v.time ? ' • ' + escapeHtml(v.time) : ''}</td>
+      <td><strong>${escapeHtml(v.service || 'Dental Care')}</strong>${v.problem ? `<br><span style="font-size: 0.8rem; color: var(--text-muted);">${escapeHtml(v.problem)}</span>` : ''}</td>
+      <td>${escapeHtml((v.doctor || '').split(' (')[0])}</td>
+      <td style="text-align: right;">₹${(Number(v.totalFee) || 0).toLocaleString('en-IN')}</td>
+      <td style="text-align: right;">₹${(Number(v.advancePaid) || 0).toLocaleString('en-IN')}</td>
+      <td style="text-align: right; font-weight: 700; color: ${(Number(v.balanceDue) || 0) > 0 ? '#c62828' : '#2e7d32'};">₹${(Number(v.balanceDue) || 0).toLocaleString('en-IN')}</td>
+      <td>${escapeHtml(v.status || '—')}</td>
+    </tr>`).join('');
+  if (emptyNote) emptyNote.textContent = visits.length > 1 ? 'Sabhi visits phone number se jode gaye hain — har visit ka alag record hota hai, history yahan ek jagah dikhti hai.' : '';
+};
+
+// Reminders: tomorrow's appointments with one-tap WhatsApp (no API — staff
+// taps, WhatsApp opens with a ready message, they press send).
+function getTomorrowIso() {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return d.toISOString().split('T')[0];
+}
+
+window.renderReminders = function() {
+  const listEl = document.getElementById('remindersList');
+  const badge = document.getElementById('pmsReminderCountBadge');
+  const queue = getAppointmentsQueue();
+  const tomorrow = getTomorrowIso();
+  const due = queue.filter(a => a.date === tomorrow);
+  if (badge) badge.textContent = String(due.length);
+  if (!listEl) return;
+  if (due.length === 0) {
+    listEl.innerHTML = `<p style="font-size: 0.9rem; color: var(--text-muted);">Kal (${formatRecordDate(tomorrow)}) ke liye koi appointment nahi hai.</p>`;
+    return;
+  }
+  listEl.innerHTML = `
+    <p style="font-size: 0.9rem; font-weight: 700; color: var(--primary-dark); margin-bottom: 10px;">
+      Kal, ${formatRecordDate(tomorrow)} — ${due.length} appointment(s). Har patient ko ek tap mein WhatsApp reminder bhejein:
+    </p>` + due.map(a => {
+    const phone = normalizePhoneDigits(a.phone);
+    const msg = `Namaste ${a.name}, kal ${formatRecordDate(tomorrow)} ${a.time || ''} ko Tooth Care Dental & Implants, Rau mein aapka appointment hai — ${a.doctor ? a.doctor.split(' (')[0] : 'Doctor'} (${a.service || 'Dental Care'}). Kripya samay par pahunchein. — Tooth Care Dental & Implants`;
+    const waUrl = `https://wa.me/91${phone}?text=${encodeURIComponent(msg)}`;
+    return `
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px; border: 1px solid var(--border-medium); border-radius: 8px; margin-bottom: 10px; background: #fff;">
+      <div>
+        <div style="font-weight: 800; color: var(--primary-dark);">${escapeHtml(a.name)} • +91 ${escapeHtml(a.phone)}</div>
+        <div style="font-size: 0.85rem; color: var(--text-muted);">${escapeHtml(a.time || '')} • ${escapeHtml(a.doctor ? a.doctor.split(' (')[0] : 'Doctor')} • ${escapeHtml(a.service || 'Dental Care')}</div>
+      </div>
+      <a href="${waUrl}" target="_blank" rel="noopener" class="btn btn-wa-send" style="text-decoration: none;">
+        <i class="fa-brands fa-whatsapp"></i> Send Reminder
+      </a>
+    </div>`;
+  }).join('');
+};
+
+window.updateReminderBadge = function() {
+  const badge = document.getElementById('pmsReminderCountBadge');
+  if (!badge) return;
+  const tomorrow = getTomorrowIso();
+  badge.textContent = String(getAppointmentsQueue().filter(a => a.date === tomorrow).length);
+};
+
+// UPI QR on the Billing tab: shown once CLINIC_UPI_ID is set. The QR encodes a
+// upi://pay link for the current bill's remaining balance (no gateway needed).
+let lastUpiQrUrl = '';
+window.renderUpiQr = function(balanceAmount) {
+  const box = document.getElementById('pmsUpiQrBox');
+  const img = document.getElementById('pmsUpiQrImg');
+  const text = document.getElementById('pmsUpiQrText');
+  if (!box || !img || !text) return;
+  if (!CLINIC_UPI_ID) {
+    box.style.display = 'none';
+    return;
+  }
+  const amount = Math.max(0, Math.round(Number(balanceAmount) || 0));
+  const select = document.getElementById('billPatientSelect');
+  const queue = getAppointmentsQueue();
+  const patient = queue.find(a => a.id === select?.value) || queue[0];
+  const upiUrl = `upi://pay?pa=${encodeURIComponent(CLINIC_UPI_ID)}&pn=${encodeURIComponent('Tooth Care Dental and Implants')}${amount > 0 ? `&am=${amount}` : ''}&cu=INR&tn=${encodeURIComponent('Tooth Care bill' + (patient && patient.invoiceNo ? ' ' + patient.invoiceNo : ''))}`;
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=8&data=${encodeURIComponent(upiUrl)}`;
+  if (qrUrl !== lastUpiQrUrl) {
+    lastUpiQrUrl = qrUrl;
+    img.src = qrUrl;
+  }
+  text.textContent = amount > 0
+    ? `Pay ₹${amount.toLocaleString('en-IN')} via UPI — ${CLINIC_UPI_ID}`
+    : `UPI ID: ${CLINIC_UPI_ID}`;
+  box.style.display = 'block';
+};
 
 window.syncRxPatientDetails = function() {
   const select = document.getElementById('rxPatientSelect');
@@ -3092,7 +3226,7 @@ window.syncBillPatient = function() {
     metaBox.innerHTML = `
       <span><strong>Invoice To:</strong> ${escapeHtml(patient.name)}</span>
       <span><strong>Contact:</strong> +91 ${escapeHtml(patient.phone)}</span>
-      <span><strong>Invoice #:</strong> INV-TC-${Math.floor(1000 + Math.random() * 9000)}</span>
+      <span><strong>Invoice #:</strong> ${patient.invoiceNo || (patient.invoiceNo = 'INV-TC-' + Math.floor(1000 + Math.random() * 9000))}</span>
       <span><strong>Date:</strong> ${new Date().toLocaleDateString('en-GB')}</span>
     `;
 
@@ -3106,6 +3240,10 @@ window.syncBillPatient = function() {
     if (advInput && (!advInput.value || advInput.value === '0')) {
       advInput.value = patient.advancePaid || 0;
     }
+
+    // Persist the invoice number once generated — it was re-rolled on every
+    // render before, so the same bill showed a different number each time.
+    saveAppointmentsQueue(queue);
   }
 
   renderInvoiceLineItems();
@@ -3249,6 +3387,9 @@ window.calculateFullInvoice = function() {
       </div>`}
     `;
   }
+
+  // UPI QR for the remaining balance (shows only once CLINIC_UPI_ID is set).
+  if (typeof renderUpiQr === 'function') renderUpiQr(balanceRemaining);
 };
 
 window.saveActiveInvoiceToPatient = function() {
@@ -3335,12 +3476,7 @@ window.openPatientBill = function(patientId) {
 /* ==========================================================================
    MODULE 5: RVG & CLINICAL MEDIA GALLERY
    ========================================================================== */
-const sampleRvgRadiographs = [
-  { id: 'RVG-01', title: 'Periapical RVG (Pre-Op BMP)', tooth: '#36 Lower Molar', type: 'IOPA RVG', date: 'Today, 11:15 AM', notes: 'Periapical radiolucency observed at mesial root apex. Indicated for Protaper Gold endodontics.' },
-  { id: 'RVG-02', title: 'Post-Obturation RVG Verification', tooth: '#16 Upper Molar', type: 'IOPA RVG', date: 'Yesterday, 04:30 PM', notes: 'Hermetic apical seal achieved with AH Plus sealer and gutta-percha cones.' },
-  { id: 'RVG-03', title: 'Implant 3D Bone Density Scan', tooth: '#46 Lower Molar', type: 'CBCT / RVG', date: '25 Sep 2026', notes: 'Adequate D2 bone density with 12mm vertical height above inferior alveolar canal.' },
-  { id: 'RVG-04', title: 'Full Mouth OPG Panoramic View', tooth: 'Full Dentition', type: 'OPG Panoramic', date: '22 Sep 2026', notes: 'Bilateral impacted 3rd molars (#38, #48) in mesioangular angulation.' }
-];
+const sampleRvgRadiographs = [];
 
 window.loadPatientRvgMedia = function() {
   const grid = document.getElementById('rvgGalleryGrid');

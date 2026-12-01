@@ -1172,6 +1172,54 @@
     </div>
   </div>
 
+  <!-- Change Staff Password Modal (z-index above the dashboard modal so it opens on top of it) -->
+  <div class="modal-backdrop" id="staffPasswordModal" style="z-index: 2100;">
+    <div class="modal-card modal-card-auth">
+      <button class="modal-close" id="closeStaffPasswordModalBtn" onclick="closeStaffPasswordModal()">&times;</button>
+
+      <div class="auth-step-box active">
+        <div class="modal-top text-center">
+          <div class="modal-icon-badge badge-gold-glow"><i class="fa-solid fa-key"></i></div>
+          <h3>Change Staff Password</h3>
+          <p class="modal-subtext">Ye password staff login ke liye use hota hai</p>
+        </div>
+
+        <form onsubmit="handleStaffPasswordChange(event)" class="staff-auth-form">
+          <div class="input-field-group">
+            <label for="staffCurrentPassInput"><i class="fa-solid fa-lock"></i> Current Password</label>
+            <input type="password" id="staffCurrentPassInput" class="auth-input" placeholder="Current password"
+              required>
+          </div>
+          <div class="input-field-group">
+            <label for="staffNewPassInput"><i class="fa-solid fa-key"></i> New Password</label>
+            <input type="password" id="staffNewPassInput" class="auth-input" maxlength="20"
+              placeholder="New password (min 6 characters)" required>
+          </div>
+          <div class="input-field-group">
+            <label for="staffConfirmPassInput"><i class="fa-solid fa-key"></i> Confirm New Password</label>
+            <input type="password" id="staffConfirmPassInput" class="auth-input" maxlength="20"
+              placeholder="New password dobara likhein" required>
+          </div>
+
+          <div id="staffPassChangeError" class="auth-alert-box error" style="display: none;"></div>
+          <div id="staffPassChangeSuccess" class="auth-alert-box"
+            style="display: none; background: rgba(46,125,50,0.1); color: #2e7d32; border: 1px solid #a5d6a7;"></div>
+
+          <button type="submit" class="btn btn-auth-primary shimmer-effect">
+            <i class="fa-solid fa-floppy-disk"></i>
+            <span>Save New Password</span>
+          </button>
+
+          <div class="auth-security-note">
+            <i class="fa-solid fa-circle-info"></i>
+            <span>Note: database aane tak naya password sirf is browser/device par kaam karega.</span>
+          </div>
+        </form>
+      </div>
+
+    </div>
+  </div>
+
   <!-- Full Professional Dental Clinic Management Software (PMS) Modal -->
   <div class="modal-backdrop" id="staffDashboardModal">
     <div class="modal-card modal-card-pms">
@@ -1212,6 +1260,11 @@
             <i class="fa-solid fa-plus-circle"></i>
             <span>+ New Patient</span>
           </button>
+          <button type="button" class="btn btn-pms-icon" onclick="openStaffPasswordModal()"
+            title="Change staff login password">
+            <i class="fa-solid fa-key"></i>
+            <span>Change Password</span>
+          </button>
           <button type="button" class="btn btn-pms-logout" onclick="handleStaffLogout()" title="Lock Clinic Software">
             <i class="fa-solid fa-arrow-right-from-bracket"></i>
             <span>Lock / Log Out</span>
@@ -1241,6 +1294,15 @@
         <button type="button" class="pms-tab-btn" onclick="switchPmsTab('tab-billing')" id="navTab_billing">
           <i class="fa-solid fa-file-invoice-dollar"></i>
           <span>4. Billing & Receipts</span>
+        </button>
+        <button type="button" class="pms-tab-btn" onclick="switchPmsTab('tab-history')" id="navTab_history">
+          <i class="fa-solid fa-clock-rotate-left"></i>
+          <span>5. Patient History</span>
+        </button>
+        <button type="button" class="pms-tab-btn" onclick="switchPmsTab('tab-reminders')" id="navTab_reminders">
+          <i class="fa-brands fa-whatsapp"></i>
+          <span>6. Reminders</span>
+          <span class="pms-tab-badge" id="pmsReminderCountBadge">0</span>
         </button>
       </div>
 
@@ -2587,6 +2649,19 @@
                 </div>
               </div>
 
+              <!-- UPI Payment QR (shows once the clinic's UPI ID is set in app.js) -->
+              <div id="pmsUpiQrBox"
+                style="display: none; margin-top: 14px; background: rgba(46,125,50,0.05); padding: 14px; border-radius: 8px; border: 1px solid #a5d6a7; text-align: center;">
+                <div style="font-weight: 800; color: #2e7d32; margin-bottom: 6px;"><i
+                    class="fa-solid fa-qrcode"></i> UPI se Payment Karein — QR Scan Karein</div>
+                <img id="pmsUpiQrImg" src="" alt="UPI QR Code"
+                  style="width: 180px; height: 180px; border: 6px solid #fff; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.12);">
+                <div id="pmsUpiQrText"
+                  style="margin-top: 8px; font-size: 0.9rem; font-weight: 700; color: var(--primary-dark);"></div>
+                <div style="font-size: 0.8rem; color: var(--text-muted);">GPay / PhonePe / Paytm — kisi bhi UPI app
+                  se scan karein</div>
+              </div>
+
               <div class="rx-action-buttons" style="margin-top: 16px;">
                 <button type="button" class="btn btn-wa-send" onclick="sendInvoiceOnWhatsApp()">
                   <i class="fa-brands fa-whatsapp"></i> Send Invoice on WhatsApp
@@ -2635,6 +2710,66 @@
                 <span>Authorized Clinic Stamp & Signature</span>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- TAB 5: PATIENT HISTORY -->
+        <div id="tab-history" class="pms-tab-pane">
+          <div class="pms-panel-box">
+            <div class="pms-panel-title-bar">
+              <div>
+                <h4><i class="fa-solid fa-clock-rotate-left"></i> Patient History — All Visits, Treatments &amp;
+                  Payments</h4>
+                <p>Ek patient ki saari visits, treatment aur payment ek jagah — phone number se pehchana jata hai.
+                </p>
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div>
+                <label for="historyPatientSelect"><i class="fa-solid fa-user"></i> Select Patient</label>
+                <select id="historyPatientSelect" onchange="renderPatientHistory()"></select>
+              </div>
+              <div>
+                <label>&nbsp;</label>
+                <div id="historySummary" style="font-size: 0.9rem; font-weight: 700; color: var(--primary-dark);">
+                </div>
+              </div>
+            </div>
+
+            <div class="table-responsive-wrapper" style="margin-top: 12px;">
+              <table class="pms-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Treatment / Service</th>
+                    <th>Doctor</th>
+                    <th style="text-align: right;">Total Fee (₹)</th>
+                    <th style="text-align: right;">Paid (₹)</th>
+                    <th style="text-align: right;">Balance (₹)</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="historyTbody">
+                  <!-- Dynamically rendered via JS -->
+                </tbody>
+              </table>
+            </div>
+            <p id="historyEmptyNote" style="margin-top: 10px; font-size: 0.85rem; color: var(--text-muted);"></p>
+          </div>
+        </div>
+
+        <!-- TAB 6: APPOINTMENT REMINDERS -->
+        <div id="tab-reminders" class="pms-tab-pane">
+          <div class="pms-panel-box">
+            <div class="pms-panel-title-bar">
+              <div>
+                <h4><i class="fa-brands fa-whatsapp"></i> Appointment Reminders — Kal Ke Appointments</h4>
+                <p>WhatsApp API nahi hai, isliye reminder manually bheja jata hai: button dabao, WhatsApp khulega,
+                  ready message bhej do. Koi API ya extra kharcha nahi.</p>
+              </div>
+            </div>
+            <div id="remindersList"></div>
           </div>
         </div>
 
