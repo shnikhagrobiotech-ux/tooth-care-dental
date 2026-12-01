@@ -5835,6 +5835,15 @@ button, input, select, textarea {
    together when the multi-page PDF is split, so the stamp is never cut
    across two pages. (The Final Bill PDF uses pagebreak ['css', 'legacy']
    instead of 'avoid-all', which left huge blank gaps.) */
+/* v10: the expense ledger (section 3) starts on a fresh page, so its
+   title + column headers are never orphaned at the bottom of page 1
+   while the rows land on page 2 without headers. Page 1 = sections 1+2,
+   page 2 = section 3 + stamp/signatures + warranty. */
+.final-bill-paper .final-expense-section {
+  break-before: page;
+  page-break-before: always;
+}
+
 .final-bill-paper .final-clearance-container,
 .final-bill-paper .final-file-footer-notes {
   break-inside: avoid;
@@ -5911,17 +5920,19 @@ button, input, select, textarea {
   border: 1px solid #e2e8f0;
   border-radius: 6px;
   padding: 6px 12px;
-  display: inline-block;
+  display: block;
+  text-align: left;
 }
 
-.doc-badge strong {
-  display: block;
+/* v10: plain divs (not <strong>/<span>) — the nested strong/span text
+   never painted in the html2canvas PDF capture (boxes came out empty). */
+.doc-badge-name {
   font-size: 0.86rem;
+  font-weight: 700;
   color: #1b5e20;
 }
 
-.doc-badge span {
-  display: block;
+.doc-badge-qual {
   font-size: 0.72rem;
   color: #64748b;
   font-weight: 600;
@@ -6175,8 +6186,8 @@ button, input, select, textarea {
   display: flex;
   gap: 24px;
   align-items: center;
-  margin-top: 24px;
-  padding-top: 18px;
+  margin-top: 12px;
+  padding-top: 10px;
   border-top: 1.5px dashed #cbd5e1;
   flex-wrap: wrap;
 }

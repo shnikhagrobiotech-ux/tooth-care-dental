@@ -2325,12 +2325,12 @@ window.renderFullFinalBill = function(patient) {
           </div>
           <div class="final-doc-info">
             <div class="doc-badge">
-              <strong>Dr. Sachin Panwar</strong>
-              <span>BDS (Oral & Dental Surgeon)</span>
+              <div class="doc-badge-name">Dr. Sachin Panwar</div>
+              <div class="doc-badge-qual">BDS (Oral &amp; Dental Surgeon)</div>
             </div>
             <div class="doc-badge" style="margin-top: 6px;">
-              <strong>Dr. Sankalp Shukla</strong>
-              <span>BDS (Senior Dental Surgeon)</span>
+              <div class="doc-badge-name">Dr. Sankalp Shukla</div>
+              <div class="doc-badge-qual">BDS (Senior Dental Surgeon)</div>
             </div>
           </div>
         </div>
@@ -2424,7 +2424,7 @@ window.renderFullFinalBill = function(patient) {
       </div>
 
       <!-- Section 3: Itemized Financial Statement & Expense Breakdown -->
-      <div class="final-file-section">
+      <div class="final-file-section final-expense-section">
         <div class="section-title">
           <i class="fa-solid fa-receipt"></i> 3. ITEMIZED EXPENSE LEDGER & FINAL FINANCIAL RECONCILIATION
         </div>
